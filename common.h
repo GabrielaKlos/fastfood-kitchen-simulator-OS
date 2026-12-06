@@ -32,7 +32,7 @@
 #define MSG_PICKUP_TYPE 4 //typ komunikatu w kolejce dla procesu odbiorcy dan
 #define MIN_WAREHOUSE_P 20 //min pojemnosc magazynu zapobiegajaca zakleszczeniu
 #define MAX_WAREHOUSE_P 10000 //max dozwolona pojemnosc magazynu
-#define COL_RESER "\033[0m" //kod ansi resetujacy kolor tekstu w terminalu
+#define COL_RESET "\033[0m" //kod ansi resetujacy kolor tekstu w terminalu
 #define COL_RED "\033[31m" //ansi czerwony
 #define COL_GREEN "\033[32m" //ansi zielony
 #define COL_YELLOW "\033[33m" //ansi zolty

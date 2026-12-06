@@ -79,7 +79,7 @@ typedef struct { //struktura danych w pamieci dzielonej
     int sup_waiting[NUM_SUPPLIERS]; //4 flagi dla dostawcow, jesli magazyn jest pelny dostawca 1 wpisuje sobie sup_waiting[0] = 1 i idzie spac; pracownik zwolni miejsce patrzy na tablice i budzi spiacych
     int work_waiting[NUM_STATIONS]; //3 flagi dla pracownikow jak czekaja na brakujacy skladnik albo wolne miejsce w pojemniku
     int pickup_waiting; //1 flaga dla odbiorcy czeka az w pojemniku pojawi sie gotowe danie
-};
+} SharedState;
 typedef struct { //definiuje strukture komunikatu zamowienia
     long mtype; //typ komunikatu odpowiadajacy odbiorcy komunikatu
     int dish_id; //id wylosowanego dania do przygotowania

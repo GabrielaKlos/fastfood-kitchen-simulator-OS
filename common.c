@@ -1,37 +1,35 @@
-#include "common.h"
-
-const IngredientInfo INGREDIENTS[NUM_INGREDIENTS] = { //inicjalizacja tablicy skladnikow
-    {"Bulka", 1, 1}, //1 jednostka od dostawcy 1
-    {"Bulka weganska", 1, 1},
-    {"Kotlet wolowy", 1, 2}, //1 jednostka od dostawcy 2
-    {"Filet z kurczaka", 1, 2},
-    {"Chrupiacy boczek", 3, 2}, //3 jednostki od dostawcy 2
-    {"Sos", 2, 3}, //2 jednostki od dostawcy 3
-    {"Sos BBQ", 2, 3},
-    {"Ser cheddar", 3, 3} //3 jednostki od dostawcy 3
-    {"Kotlet roslinny", 1, 4}, //1 jednostka od dostawcy 4
-    {"Dodatki warzywne", 2, 4}   
-}; //koniec w/w inicjalizacji
-
-const DishInfo DISHES[NUM_DISHES] = {
+#include "common.h" //dolacza wspolny plik naglowkowy projektu
+const IngredientInfo INGREDIENTS[NUM_INGREDIENTS] = { //definiuje tablice wszystkich skladnikow
+    {"Bulka", 1, 1}, //skladnik bulka zajmuje 1 jednostke od dostawcy 1
+    {"Bulka weganska", 1, 1}, //skladnik bulka weganska zajmuje 1 jednostke od dostawcy 1
+    {"Kotlet wolowy", 1, 2}, //skladnik kotlet wolowy zajmuje 1 jednostke od dostawcy 2
+    {"Filet z kurczaka", 1, 2}, //skladnik filet z kurczaka zajmuje 1 jednostke od dostawcy 2
+    {"Chrupiacy boczek", 3, 2}, //skladnik boczek zajmuje 3 jednostki od dostawcy 2
+    {"Sos", 2, 3}, //skladnik sos zajmuje 2 jednostki od dostawcy 3
+    {"Sos BBQ", 2, 3}, //skladnik sos bbq zajmuje 2 jednostki od dostawcy 3
+    {"Ser cheddar", 3, 3}, //skladnik ser cheddar zajmuje 3 jednostki od dostawcy 3
+    {"Kotlet roslinny", 1, 4}, //skladnik kotlet roslinny zajmuje 1 jednostke od dostawcy 4
+    {"Dodatki warzywne", 2, 4} //skladnik dodatki warzywne zajmuje 2 jednostki od dostawcy 4
+}; //koniec inicjalizacji tablicy skladnikow
+const DishInfo DISHES[NUM_DISHES] = { //definiuje tablice przepisow wszystkich dan
     {"Hamburger", 1, {1, 0, 1, 0, 0, 1, 0, 0, 0, 1}}, //przepis na hamburgera na stanowisku 1
-    {"Cheeseburger", 1, {1, 0, 1, 0, 0, 1, 0, 1, 0, 1}},
-    {"Burger premium", 1, {1, 0, 1, 0, 1, 0, 1, 0, 0, 1}},
-    {"Kanapka z drobiem", 2, {1, 0, 0, 1, 0, 1, 0, 0, 0, 1}},
-    {"Burger wegetarianski", 3, {1, 0, 0, 0, 0, 0, 1, 0, 1, 1}},
-    {"Burger weganski", 3, {0, 1, 0, 0, 0, 0, 1, 0, 1, 1}}   
-};
-
-void handle_error(const char *context, int fatal){
-    int saved=errno; //zapisuje wartosc zmiennej errno przed wypisaniem
-    fprintf(stderr, "%s[ERROR] (PID %d, errno=%d) %s: ", COL_RED, getpid(), saved, context); //naglowek bledu na stderr
+    {"Cheeseburger", 1, {1, 0, 1, 0, 0, 1, 0, 1, 0, 1}}, //przepis na cheeseburgera na stanowisku 1
+    {"Burger premium", 1, {1, 0, 1, 0, 1, 0, 1, 0, 0, 1}}, //przepis na burgera premium na stanowisku 1
+    {"Kanapka z drobiem", 2, {1, 0, 0, 1, 0, 1, 0, 0, 0, 1}}, //przepis na kanapke z drobiem na stanowisku 2
+    {"Burger wegetarianski", 3, {1, 0, 0, 0, 0, 0, 1, 0, 1, 1}}, //przepis na burgera wege na stanowisku 3
+    {"Burger weganski", 3, {0, 1, 0, 0, 0, 0, 1, 0, 1, 1}} //przepis na burgera weganskiego na stanowisku 3
+}; //koniec inicjalizacji tablicy przepisow
+void handle_error(const char *context, int fatal) { //definiuje wlasna funkcje obslugi bledow systemowych
+    int saved = errno; //zapisuje aktualna wartosc zmiennej errno przed wypisaniem
+    fprintf(stderr, "%s[ERROR] (PID %d, errno=%d) %s: ", COL_RED, getpid(), saved, context); //wypisuje naglowek bledu na stderr
     errno = saved; //przywraca zapisana wartosc zmiennej errno dla perror
     perror(""); //wypisuje systemowy opis bledu za pomoca perror
-    fprintf(stderr, "%s", COL_RESET);
-    if (fatal) {
+    fprintf(stderr, "%s", COL_RESET); //resetuje kolor tekstu na wyjsciu bledow
+    if (fatal) { //sprawdza czy blad ma zakonczyc dzialanie procesu
         exit(EXIT_FAILURE); //konczy proces z kodem bledu
-    }
-    int read_int_validated(const char *prompt, int min_val, int max_val) { //definiuje funkcje wczytujaca i walidujaca liczbe
+    } //koniec warunku krytycznego bledu
+} //koniec funkcji handle_error
+int read_int_validated(const char *prompt, int min_val, int max_val) { //definiuje funkcje wczytujaca i walidujaca liczbe
     char buf[64]; //deklaruje bufor tekstowy na dane z klawiatury
     while (1) { //rozpoczyna petle pytajaca az do podania poprawnej liczby
         printf("%s [%d..%d]: ", prompt, min_val, max_val); //wyswietla zachete z dozwolonym zakresem
@@ -51,8 +49,39 @@ void handle_error(const char *context, int fatal){
             continue; //ponawia probe wczytania wartosci
         } //koniec sprawdzania zakresu
         return (int)val; //zwraca poprawnie zwalidowana liczbe calkowita
-    } //koniec petli walidacji
-} //koniec funkcji read_int_validated
+    }
+}
 void print_banner(void) { //definiuje funkcje wyswietlajaca baner startowy
     printf("%s=== FAST FOOD KITCHEN SIMULATOR (TOPIC 4) ===%s\n", COL_BLUE, COL_RESET); //wypisuje kolorowy tytul programu
 } //koniec funkcji print_banner
+
+void sem_lock(int semid, int sem_num) { //definiuje funkcje zajmujaca wybrany semafor
+    struct sembuf op = { (unsigned short)sem_num, -1, 0 }; //tworzy strukture operacji zmniejszenia semafora o 1
+    while (semop(semid, &op, 1) == -1) { //wykonuje operacje na semaforze
+        if (errno == EIDRM || errno == EINVAL) exit(EXIT_SUCCESS); //konczy proces jesli semafor zostal usuniety
+        handle_error("sem_lock", 1); //zglasza krytyczny blad operacji semop
+    }
+}
+void sem_unlock(int semid, int sem_num) { //definiuje funkcje zwalniajaca wybrany semafor
+    struct sembuf op = { (unsigned short)sem_num, 1, 0 }; //tworzy strukture operacji zwiekszenia semafora o 1
+    while (semop(semid, &op, 1) == -1) { //wykonuje operacje podniesienia semafora
+        if (errno == EINTR) continue; //ponawia operacje po przerwaniu sygnalem
+        if (errno == EIDRM || errno == EINVAL) return; //przerywa jesli zbior semaforow juz nie istnieje
+        handle_error("sem_unlock", 0); //loguje niekrytyczny blad zwalniania semafora
+        return; //wychodzi z funkcji po zgloszeniu bledu
+    }
+}
+int sem_wait_interruptible(int semid, int sem_num) { //definiuje funkcje czekania przerywanego sygnalem
+    struct sembuf op = { (unsigned short)sem_num, -1, 0 }; //przygotowuje operacje blokujacego czekania na semaforze
+    if (semop(semid, &op, 1) == -1) { //wywoluje operacje semop bez automatycznego wznawiania
+        if (errno == EINTR || errno == EIDRM || errno == EINVAL) return -1; //zwraca -1 gdy sygnal lub usuniecie przerwalo czekanie
+        handle_error("sem_wait_interruptible", 1); //zglasza nieoczekiwany blad systemowy
+    }
+    return 0; //zwraca 0 po pomyslnym obudzeniu procesu
+}
+void log_event(int semid, const char *color, const char *who, const char *fmt, ...) {
+    (void)semid; //ignoruje semafor logowania
+    (void)color; //ignoruje kolor tekstu
+    (void)fmt; //ignoruje format komunikatu
+    printf("[DEBUG] %s\n", who); //wypisuje uproszczony komunikat testowy
+}

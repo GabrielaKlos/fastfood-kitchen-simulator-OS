@@ -1,4 +1,5 @@
 #include "common.h" //dolacza wspolny plik naglowkowy projektu
+
 const IngredientInfo INGREDIENTS[NUM_INGREDIENTS] = { //definiuje tablice wszystkich skladnikow
     {"Bulka", 1, 1}, //skladnik bulka zajmuje 1 jednostke od dostawcy 1
     {"Bulka weganska", 1, 1}, //skladnik bulka weganska zajmuje 1 jednostke od dostawcy 1
@@ -10,7 +11,8 @@ const IngredientInfo INGREDIENTS[NUM_INGREDIENTS] = { //definiuje tablice wszyst
     {"Ser cheddar", 3, 3}, //skladnik ser cheddar zajmuje 3 jednostki od dostawcy 3
     {"Kotlet roslinny", 1, 4}, //skladnik kotlet roslinny zajmuje 1 jednostke od dostawcy 4
     {"Dodatki warzywne", 2, 4} //skladnik dodatki warzywne zajmuje 2 jednostki od dostawcy 4
-}; //koniec inicjalizacji tablicy skladnikow
+};
+
 const DishInfo DISHES[NUM_DISHES] = { //definiuje tablice przepisow wszystkich dan
     {"Hamburger", 1, {1, 0, 1, 0, 0, 1, 0, 0, 0, 1}}, //przepis na hamburgera na stanowisku 1
     {"Cheeseburger", 1, {1, 0, 1, 0, 0, 1, 0, 1, 0, 1}}, //przepis na cheeseburgera na stanowisku 1
@@ -18,7 +20,8 @@ const DishInfo DISHES[NUM_DISHES] = { //definiuje tablice przepisow wszystkich d
     {"Kanapka z drobiem", 2, {1, 0, 0, 1, 0, 1, 0, 0, 0, 1}}, //przepis na kanapke z drobiem na stanowisku 2
     {"Burger wegetarianski", 3, {1, 0, 0, 0, 0, 0, 1, 0, 1, 1}}, //przepis na burgera wege na stanowisku 3
     {"Burger weganski", 3, {0, 1, 0, 0, 0, 0, 1, 0, 1, 1}} //przepis na burgera weganskiego na stanowisku 3
-}; //koniec inicjalizacji tablicy przepisow
+};
+
 void handle_error(const char *context, int fatal) { //definiuje wlasna funkcje obslugi bledow systemowych
     int saved = errno; //zapisuje aktualna wartosc zmiennej errno przed wypisaniem
     fprintf(stderr, "%s[ERROR] (PID %d, errno=%d) %s: ", COL_RED, getpid(), saved, context); //wypisuje naglowek bledu na stderr
@@ -28,7 +31,8 @@ void handle_error(const char *context, int fatal) { //definiuje wlasna funkcje o
     if (fatal) { //sprawdza czy blad ma zakonczyc dzialanie procesu
         exit(EXIT_FAILURE); //konczy proces z kodem bledu
     } //koniec warunku krytycznego bledu
-} //koniec funkcji handle_error
+}
+
 int read_int_validated(const char *prompt, int min_val, int max_val) { //definiuje funkcje wczytujaca i walidujaca liczbe
     char buf[64]; //deklaruje bufor tekstowy na dane z klawiatury
     while (1) { //rozpoczyna petle pytajaca az do podania poprawnej liczby
@@ -51,13 +55,15 @@ int read_int_validated(const char *prompt, int min_val, int max_val) { //definiu
         return (int)val; //zwraca poprawnie zwalidowana liczbe calkowita
     }
 }
+
 void print_banner(void) { //definiuje funkcje wyswietlajaca baner startowy
     printf("%s=== FAST FOOD KITCHEN SIMULATOR (TOPIC 4) ===%s\n", COL_BLUE, COL_RESET); //wypisuje kolorowy tytul programu
-} //koniec funkcji print_banner
+}
 
 void sem_lock(int semid, int sem_num) { //definiuje funkcje zajmujaca wybrany semafor
     struct sembuf op = { (unsigned short)sem_num, -1, 0 }; //tworzy strukture operacji zmniejszenia semafora o 1
     while (semop(semid, &op, 1) == -1) { //wykonuje operacje na semaforze
+        if (errno == EINTR) continue; //ponawia operacje po przerwaniu sygnalem
         if (errno == EIDRM || errno == EINVAL) exit(EXIT_SUCCESS); //konczy proces jesli semafor zostal usuniety
         handle_error("sem_lock", 1); //zglasza krytyczny blad operacji semop
     }
@@ -84,4 +90,29 @@ void log_event(int semid, const char *color, const char *who, const char *fmt, .
     (void)color; //ignoruje kolor tekstu
     (void)fmt; //ignoruje format komunikatu
     printf("[DEBUG] %s\n", who); //wypisuje uproszczony komunikat testowy
+}
+
+void wake_all_suppliers(int semid, SharedState *st) { //definiuje funkcje budzaca spiacych dostawcow
+    for (int i = 0; i < NUM_SUPPLIERS; i++) { //iteruje po wszystkich czterech dostawcach
+        if (st->sup_waiting[i]) { //sprawdza czy dany dostawca aktualnie czeka
+            printf("debug: budze dostawce %d\n", i + 1); //tymczasowy napis testowy do usuniecia pozniej
+            st->sup_waiting[i] = 0; //zeruje flage oczekiwania przed obudzeniem
+            sem_unlock(semid, SEM_SUP_BASE + i); //podnosi indywidualny semafor dostawcy
+        } //koniec warunku oczekiwania dostawcy
+    }
+}
+
+void wake_all_workers(int semid, SharedState *st) { //definiuje funkcje budzaca spiacych pracownikow
+    for (int i = 0; i < NUM_STATIONS; i++) { //iteruje po wszystkich trzech stanowiskach
+        if (st->work_waiting[i]) { //sprawdza czy dany pracownik aktualnie czeka
+            st->work_waiting[i] = 0; //zeruje flage oczekiwania pracownika
+            sem_unlock(semid, SEM_WORK_BASE + i); //podnosi indywidualny semafor pracownika
+        } //koniec warunku oczekiwania pracownika
+    }
+}
+
+void wake_pickup(int semid, SharedState *st) { //definiuje funkcje budzaca spiacego odbiorce dan
+    if (st->pickup_waiting) { //sprawdza czy odbiorca aktualnie czeka na danie
+        sem_unlock(semid, SEM_PICKUP); //podnosi semafor odbiorcy dan
+    } //koniec warunku oczekiwania odbiorcy
 }

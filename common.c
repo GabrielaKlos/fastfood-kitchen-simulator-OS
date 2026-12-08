@@ -63,11 +63,12 @@ void print_banner(void) { //definiuje funkcje wyswietlajaca baner startowy
 void sem_lock(int semid, int sem_num) { //definiuje funkcje zajmujaca wybrany semafor
     struct sembuf op = { (unsigned short)sem_num, -1, 0 }; //tworzy strukture operacji zmniejszenia semafora o 1
     while (semop(semid, &op, 1) == -1) { //wykonuje operacje na semaforze
-        if (errno == EINTR) continue; //ponawia operacje po przerwaniu sygnalem
+        if (errno == EINTR) continue; //ponawia operacje jesli przerwal ja sygnal
         if (errno == EIDRM || errno == EINVAL) exit(EXIT_SUCCESS); //konczy proces jesli semafor zostal usuniety
         handle_error("sem_lock", 1); //zglasza krytyczny blad operacji semop
     }
 }
+
 void sem_unlock(int semid, int sem_num) { //definiuje funkcje zwalniajaca wybrany semafor
     struct sembuf op = { (unsigned short)sem_num, 1, 0 }; //tworzy strukture operacji zwiekszenia semafora o 1
     while (semop(semid, &op, 1) == -1) { //wykonuje operacje podniesienia semafora
@@ -77,6 +78,7 @@ void sem_unlock(int semid, int sem_num) { //definiuje funkcje zwalniajaca wybran
         return; //wychodzi z funkcji po zgloszeniu bledu
     }
 }
+
 int sem_wait_interruptible(int semid, int sem_num) { //definiuje funkcje czekania przerywanego sygnalem
     struct sembuf op = { (unsigned short)sem_num, -1, 0 }; //przygotowuje operacje blokujacego czekania na semaforze
     if (semop(semid, &op, 1) == -1) { //wywoluje operacje semop bez automatycznego wznawiania
@@ -85,6 +87,7 @@ int sem_wait_interruptible(int semid, int sem_num) { //definiuje funkcje czekani
     }
     return 0; //zwraca 0 po pomyslnym obudzeniu procesu
 }
+
 void log_event(int semid, const char *color, const char *who, const char *fmt, ...) {
     (void)semid; //ignoruje semafor logowania
     (void)color; //ignoruje kolor tekstu
@@ -95,7 +98,6 @@ void log_event(int semid, const char *color, const char *who, const char *fmt, .
 void wake_all_suppliers(int semid, SharedState *st) { //definiuje funkcje budzaca spiacych dostawcow
     for (int i = 0; i < NUM_SUPPLIERS; i++) { //iteruje po wszystkich czterech dostawcach
         if (st->sup_waiting[i]) { //sprawdza czy dany dostawca aktualnie czeka
-            printf("debug: budze dostawce %d\n", i + 1); //tymczasowy napis testowy do usuniecia pozniej
             st->sup_waiting[i] = 0; //zeruje flage oczekiwania przed obudzeniem
             sem_unlock(semid, SEM_SUP_BASE + i); //podnosi indywidualny semafor dostawcy
         } //koniec warunku oczekiwania dostawcy
@@ -113,6 +115,26 @@ void wake_all_workers(int semid, SharedState *st) { //definiuje funkcje budzaca 
 
 void wake_pickup(int semid, SharedState *st) { //definiuje funkcje budzaca spiacego odbiorce dan
     if (st->pickup_waiting) { //sprawdza czy odbiorca aktualnie czeka na danie
+        st->pickup_waiting = 0; //zeruje flage oczekiwania odbiorcy
         sem_unlock(semid, SEM_PICKUP); //podnosi semafor odbiorcy dan
     } //koniec warunku oczekiwania odbiorcy
+}
+
+static void format_timestamp(char *buf, size_t size) { //definiuje pomocnicza funkcje formatujaca aktualny czas
+    time_t now = time(NULL); //pobiera aktualny czas systemowy
+    struct tm tm_now; //struktura na lokalny czas rozbity na pola
+    localtime_r(&now, &tm_now); //konwertuje czas na format lokalny bezpieczny watkowo
+    snprintf(buf, size, "%02d:%02d:%02d", tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec) //zapisuje godzine minute i sekunde do bufora
+}
+
+static void write_log_file(const char *line) { //definiuje funkcje dopisujaca linie logu do pliku
+    int fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644); //otwiera plik logu z prawami 0644
+    if (fd != -1) { //sprawdza czy otwarcie pliku powiodlo sie
+        if (write(fd, line, strlen(line)) == -1) { //zapisuje linie logu do pliku tekstowego
+            handle_error("write log", 0); //zglasza ewentualny blad zapisu do pliku
+        } //koniec sprawdzenia wyniku write
+        close(fd); //zamyka deskryptor pliku logow
+    } else { //obsluguje przypadek nieudanego otwarcia pliku
+        handle_error("open log", 0); //zglasza blad otwarcia pliku logow
+    } //koniec warunku otwarcia pliku
 }

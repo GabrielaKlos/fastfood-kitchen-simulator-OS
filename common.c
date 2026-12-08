@@ -121,7 +121,7 @@ static void format_timestamp(char *buf, size_t size) { //definiuje pomocnicza fu
 }
 
 static void write_log_file(const char *line) { //definiuje funkcje dopisujaca linie logu do pliku
-    int fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644); //otwiera plik logu z prawami 0644
+    int fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0600); //otwiera plik logu z minimalnymi prawami 0600
     if (fd != -1) { //sprawdza czy otwarcie pliku powiodlo sie
         if (write(fd, line, strlen(line)) == -1) { //zapisuje linie logu do pliku tekstowego
             handle_error("write log", 0); //zglasza ewentualny blad zapisu do pliku

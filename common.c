@@ -143,7 +143,8 @@ void log_event(int semid, const char *color, const char *who, const char *fmt, .
     va_end(args); //konczy przetwarzanie listy argumentow
     snprintf(line, sizeof(line), "[%s] [%s | PID %d] %s\n", ts, who, getpid(), msg); //sklada pelna linie logu z czasem i pid
     sem_lock(semid, SEM_LOG); //blokuje semafor logow aby uniknac mieszania linii
-    printf("%s%s%s", color, line, COL_REST); //wypisuje kolorowy log na standardowe wyjscie
+    printf("%s%s%s", color, line, COL_RESET); //wypisuje kolorowy log na standardowe wyjscie
+    fflush(stdout); //natychmiast oproznia bufor terminala
     write_log_file(line); //dopisuje linie logu do pliku tekstowego
     sem_unlock(semid, SEM_LOG); //zwalnia semafor logow dla innych procesow
 }

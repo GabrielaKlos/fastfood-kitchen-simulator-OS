@@ -88,13 +88,6 @@ int sem_wait_interruptible(int semid, int sem_num) { //definiuje funkcje czekani
     return 0; //zwraca 0 po pomyslnym obudzeniu procesu
 }
 
-void log_event(int semid, const char *color, const char *who, const char *fmt, ...) {
-    (void)semid; //ignoruje semafor logowania
-    (void)color; //ignoruje kolor tekstu
-    (void)fmt; //ignoruje format komunikatu
-    printf("[DEBUG] %s\n", who); //wypisuje uproszczony komunikat testowy
-}
-
 void wake_all_suppliers(int semid, SharedState *st) { //definiuje funkcje budzaca spiacych dostawcow
     for (int i = 0; i < NUM_SUPPLIERS; i++) { //iteruje po wszystkich czterech dostawcach
         if (st->sup_waiting[i]) { //sprawdza czy dany dostawca aktualnie czeka
@@ -124,7 +117,7 @@ static void format_timestamp(char *buf, size_t size) { //definiuje pomocnicza fu
     time_t now = time(NULL); //pobiera aktualny czas systemowy
     struct tm tm_now; //struktura na lokalny czas rozbity na pola
     localtime_r(&now, &tm_now); //konwertuje czas na format lokalny bezpieczny watkowo
-    snprintf(buf, size, "%02d:%02d:%02d", tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec) //zapisuje godzine minute i sekunde do bufora
+    snprintf(buf, size, "%02d:%02d:%02d", tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec); //zapisuje godzine minute i sekunde do bufora
 }
 
 static void write_log_file(const char *line) { //definiuje funkcje dopisujaca linie logu do pliku
@@ -137,4 +130,20 @@ static void write_log_file(const char *line) { //definiuje funkcje dopisujaca li
     } else { //obsluguje przypadek nieudanego otwarcia pliku
         handle_error("open log", 0); //zglasza blad otwarcia pliku logow
     } //koniec warunku otwarcia pliku
+}
+
+void log_event(int semid, const char *color, const char *who, const char *fmt, ...) { //definiuje funkcje logujaca zdarzenia
+    char msg[512]; //bufor na sformatowana tresc komunikatu
+    char ts[16]; //bufor na znacznik czasu logu
+    char line[640]; //bufor na pelna linie logu
+    format_timestamp(ts, sizeof(ts)); //wypelnia bufor aktualnym czasem
+    va_list args; //deklaruje liste zmiennych argumentow funkcji
+    va_start(args, fmt); //inicjalizuje pobieranie argumentow po formacie
+    vsnprintf(msg, sizeof(msg), fmt, args); //formatuje tresc komunikatu do bufora msg
+    va_end(args); //konczy przetwarzanie listy argumentow
+    snprintf(line, sizeof(line), "[%s] [%s | PID %d] %s\n", ts, who, getpid(), msg); //sklada pelna linie logu z czasem i pid
+    sem_lock(semid, SEM_LOG); //blokuje semafor logow aby uniknac mieszania linii
+    printf("%s%s%s", color, line, COL_REST); //wypisuje kolorowy log na standardowe wyjscie
+    write_log_file(line); //dopisuje linie logu do pliku tekstowego
+    sem_unlock(semid, SEM_LOG); //zwalnia semafor logow dla innych procesow
 }

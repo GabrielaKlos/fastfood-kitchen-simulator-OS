@@ -148,3 +148,64 @@ void log_event(int semid, const char *color, const char *who, const char *fmt, .
     write_log_file(line); //dopisuje linie logu do pliku tekstowego
     sem_unlock(semid, SEM_LOG); //zwalnia semafor logow dla innych procesow
 }
+
+int save_warehouse_state(const SharedState *st) { //definiuje funkcje zapisujaca stan magazynu do pliku
+    int fd = open(STATE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0600); //otwiera lub tworzy plik stanu z prawami 0600
+    if (fd == -1) { //sprawdza czy plik zostal poprawnie otwarty
+        handle_error("open STATE_FILE write", 0); //zglasza blad otwarcia pliku do zapisu
+        return -1; //zwraca kod bledu zapisu
+    } //koniec sprawdzenia deskryptora pliku
+    char buf[256]; //bufor tekstowy na ilosci wszystkich skladnikow
+    int len = 0; //licznik aktualnej dlugosci zapisanego tekstu w buforze
+    for (int i = 0; i < NUM_INGREDIENTS; i++) { //iteruje po wszystkich skladnikach magazynu
+        len += snprintf(buf + len, sizeof(buf) - (size_t)len, "%d%s", st->stock[i], (i == NUM_INGREDIENTS - 1) ? "\n" : " "); //dopisuje stan kolejnego skladnika do bufora
+    } //koniec petli formatowania stanow
+    if (write(fd, buf, (size_t)len) == -1) { //zapisuje caly bufor do pliku stanu
+        handle_error("write STATE_FILE", 0); //zglasza blad funkcji write
+        close(fd); //zamyka plik przed wyjsciem z bledem
+        return -1; //zwraca kod bledu zapisu
+    } //koniec sprawdzenia funkcji write
+    close(fd); //zamyka poprawnie zapisany plik stanu
+    return 0; //zwraca 0 oznaczajace sukces zapisu
+}
+
+int load_warehouse_state(SharedState *st) { //definiuje funkcje odtwarzajaca stan magazynu z pliku
+    int fd = open(STATE_FILE, O_RDONLY); //otwiera plik stanu magazynu tylko do odczytu
+    if (fd == -1) { //sprawdza czy plik istnieje i da sie otworzyc
+        if (errno == ENOENT) return 0; //zwraca 0 gdy plik nie istnieje przy pierwszym starcie
+        handle_error("open STATE_FILE read", 0); //zglasza inny blad otwarcia pliku
+        return -1; //zwraca kod bledu odczytu
+    } //koniec sprawdzenia otwarcia pliku
+    char buf[256]; //bufor na odczytana zawartosc pliku stanu
+    ssize_t n = read(fd, buf, sizeof(buf) - 1); //odczytuje bajty z pliku stanu
+    close(fd); //zamyka deskryptor pliku zaraz po odczycie
+    if (n <= 0) return 0; //zwraca 0 jesli plik byl pusty
+    buf[n] = '\0'; //dopisuje znak konca napisu na koncu bufora
+    int loaded[NUM_INGREDIENTS] = {0}; //tymczasowa tablica na wczytane ilosci skladnikow
+    char *ptr = buf; //wskaznik pomocniczy do parsowania kolejnych liczb
+    int total_units = 0; //suma jednostek magazynowych wczytanych z pliku
+    for (int i = 0; i < NUM_INGREDIENTS; i++) { //iteruje po wszystkich oczekiwanych skladnikach
+        char *end; //wskaznik na znak za wczytana liczba
+        long val = strtol(ptr, &end, 10); //parsuje liczbe sztuk danego skladnika
+        if (end == ptr || val < 0) return -1; //zwraca blad jesli plik ma uszkodzony format
+        loaded[i] = (int)val; //zapisuje wczytana liczbe do tablicy tymczasowej
+        total_units += loaded[i] * INGREDIENTS[i].units; //dolicza zajete jednostki do sumy calkowitej
+        ptr = end; //przesuwa wskaznik na dalsza czesc napisu
+    } //koniec petli parsowania pliku
+    if (total_units > st->capacity_P) { //sprawdza czy zapisany stan miesci sie w nowym limicie p
+        printf("%s[WARN] Saved state (%d) > P=%d. Ignoring.%s\n", COL_YELLOW, total_units, st->capacity_P, COL_RESET); //wypisuje ostrzezenie o za malym magazynie
+        return 0; //ignoruje zapisany stan i zwraca 0
+    } //koniec sprawdzenia pojemnosci magazynu
+    for (int i = 0; i < NUM_INGREDIENTS; i++) { //kopiuje zweryfikowane dane do pamieci dzielonej
+        st->stock[i] = loaded[i]; //ustawia stan kolejnego skladnika w magazynie
+    } //koniec petli kopiowania
+    st->used_units = total_units; //aktualizuje licznik zajetych jednostek magazynu
+    return 1; //zwraca 1 oznaczajace poprawne wczytanie stanu
+}
+
+void reset_warehouse_state(SharedState *st) { //definiuje funkcje zerujaca zapasy magazynu
+    for (int i = 0; i < NUM_INGREDIENTS; i++) { //przechodzi przez wszystkie typy skladnikow
+        st->stock[i] = 0; //zeruje ilosc danego skladnika
+    } //koniec petli zerowania
+    st->used_units = 0; //zeruje licznik zajetych jednostek
+}

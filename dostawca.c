@@ -37,11 +37,14 @@ static SharedState *attach_sup_ipc(int *semid_out) { //definiuje funkcje dolacza
     return st; //zwraca wskaznik do struktury stanu wspoldzielonego
 }
 
-static int can_deposit(const SharedState *st, int ing_id) { //prosta funkcja sprawdzajaca czy skladnik zmiesci sie w magazynie
-    if (st->used_units + INGREDIENTS[ing_id].units <= st->capacity_P) { //sprawdza czy jest wystarczajaco wolnego miejsca
-        return 1; //zwraca prawde jesli jest miejsce
+static int can_deposit(const SharedState *st, int ing_id) { //definiuje funkcje zapobiegajaca zakleszczeniu magazynu
+    int reserved = 0; //zmienna na liczbe jednostek zarezerwowanych dla brakujacych skladnikow
+    for (int i = 0; i < NUM_INGREDIENTS; i++) { //przechodzi przez wszystkie skladniki w magazynie
+        if (i != ing_id && st->stock[i] == 0) { //sprawdza czy innego skladnika jest zero sztuk
+            reserved += INGREDIENTS[i].units; //rezerwuje miejsce na co najmniej jedna sztuke tego skladnika
+        }
     }
-    return 0; //zwraca falsz gdy magazyn jest pelny
+    return (st->used_units + INGREDIENTS[ing_id].units + reserved <= st->capacity_P); //zwraca prawde jesli skladnik zmiesci sie z uwzglednieniem rezerw
 }
 
 static int collect_supplier_ingredients(int sup_id, int *my_ings) { //definiuje funkcje zbierajaca skladniki dostawcy
@@ -54,13 +57,68 @@ static int collect_supplier_ingredients(int sup_id, int *my_ings) { //definiuje 
     return my_count; //zwraca liczbe skladnikow tego dostawcy
 }
 
-static int pick_supplier_ingredient(const SharedState *st, const int *my_ings, int my_count) { //prosta funkcja losujaca skladnik dostawcy
-    (void)st; //tymczasowo nie sprawdza aktualnego stanu magazynu
-    return my_ings[rand() % my_count]; //losuje dowolny skladnik z listy dostawcy
+static int pick_supplier_ingredient(const SharedState *st, const int *my_ings, int my_count) { //definiuje funkcje wyboru skladnika do dostawy
+    for (int i = 0; i < my_count; i++) { //sprawdza najpierw skladniki dostawcy o zerowym stanie
+        if (st->stock[my_ings[i]] == 0) { //jesli skladnika brakuje wybiera go priorytetowo
+            return my_ings[i]; //zwraca identyfikator brakujacego skladnika
+        }
+    }
+    return my_ings[rand() % my_count]; //w przeciwnym razie losuje dowolny skladnik dostawcy
 }
 
-int main(void) { //tymczasowa funkcja main do testowania kompilacji dostawcy
-    setup_sup_signals(); //testuje rejestracje sygnalow dostawcy
-    printf("dostawca init ok\n"); //wypisuje tymczasowy komunikat kontrolny
-    return EXIT_SUCCESS; //konczy tymczasowy program testowy
+static int wait_for_warehouse_space(int sup_id, int semid, SharedState *st, int chosen) { //definiuje funkcje czekania na wolne miejsce w magazynie
+    (void)sup_id; //tymczasowo nieuzywane przy aktywnym czekaniu
+    while (!stop_flag && !wh_closed_flag && st->suppliers_active && st->warehouse_open && !can_deposit(st, chosen)) { //czeka w petli gdy magazyn jest pelny
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks na czas czekania
+        usleep(100000); //czeka 100ms i sprawdza ponownie
+        sem_lock(semid, SEM_MUTEX); //ponownie zajmuje muteks przed sprawdzeniem warunku
+    }
+    if (stop_flag || wh_closed_flag || !st->suppliers_active || !st->warehouse_open) { //sprawdza czy symulacja nadal przyjmuje dostawy
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed zakonczeniem petli
+        return 0; //sygnalizuje zakonczenie pracy dostawcy
+    }
+    return 1; //zwraca 1 z zablokowanym muteksem gdy mozna zlozyc dostawe
+}
+
+static void deliver_loop(int sup_id, int semid, SharedState *st, const char *tag) { //definiuje glowna petle dostarczania skladnikow
+    int my_ings[NUM_INGREDIENTS]; //tablica indeksow skladnikow tego dostawcy
+    int my_count = collect_supplier_ingredients(sup_id, my_ings); //pobiera liste skladnikow przypisanych do dostawcy
+    while (!stop_flag && !wh_closed_flag) { //petla dzialajaca dopoki dostawca nie zostanie zatrzymany
+        sleep(1); //czeka sekunde miedzy dostawami
+        if (stop_flag || wh_closed_flag) break; //przerywa natychmiast po odebraniu sygnalu stopu
+        sem_lock(semid, SEM_MUTEX); //blokuje dostep do pamieci dzielonej magazynu
+        int chosen = pick_supplier_ingredient(st, my_ings, my_count); //wybiera skladnik do dostarczenia
+        if (!wait_for_warehouse_space(sup_id, semid, st, chosen)) break; //czeka na miejsce lub konczy gdy dostawy zatrzymane
+        st->stock[chosen]++; //zwieksza ilosc dostarczonego skladnika o 1
+        st->used_units += INGREDIENTS[chosen].units; //aktualizuje zajete miejsce w magazynie
+        int now_stock = st->stock[chosen]; //kopiuje stan skladnika do logu
+        int used = st->used_units; //kopiuje zajete jednostki do logu
+        int cap = st->capacity_P; //kopiuje pojemnosc magazynu do logu
+        wake_all_workers(semid, st); //budzi pracownikow czekajacych na skladniki
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks pamieci dzielonej
+        log_event(semid, COL_CYAN, tag, "Delivered %-16s (stock=%d, warehouse=%d/%d)", INGREDIENTS[chosen].name, now_stock, used, cap); //zapisuje zdarzenie dostawy w logu
+    }
+}
+
+int main(int argc, char *argv[]) { //definiuje funkcje glowna procesu dostawcy
+    if (argc != 2) { //sprawdza czy przekazano numer dostawcy jako argument
+        fprintf(stderr, "Usage: %s <supplier_id 1..4>\n", argv[0]); //wypisuje instrukcje uruchomienia
+        return EXIT_FAILURE; //konczy z kodem bledu argumentow
+    }
+    int sup_id = atoi(argv[1]); //konwertuje numer dostawcy na liczbe calkowita
+    if (sup_id < 1 || sup_id > NUM_SUPPLIERS) { //waliduje poprawnosc numeru dostawcy
+        fprintf(stderr, "Invalid supplier_id: %d\n", sup_id); //wypisuje komunikat o blednym numerze
+        return EXIT_FAILURE; //konczy program z bledem
+    }
+    setup_sup_signals(); //konfiguruje obsluge sygnalow dla dostawcy
+    int semid = -1; //zmienna na identyfikator zbioru semaforow
+    SharedState *st = attach_sup_ipc(&semid); //podlacza pamiec dzielona i semafory
+    srand((unsigned int)(time(NULL) ^ (getpid() << 8))); //inicjalizuje generator liczb losowych
+    char tag[32]; //bufor na etykiete dostawcy do logow
+    snprintf(tag, sizeof(tag), "DOSTAWCA %d", sup_id); //tworzy napis identyfikujacy dostawce
+    log_event(semid, COL_CYAN, tag, "Started delivering."); //loguje uruchomienie procesu dostawcy
+    deliver_loop(sup_id, semid, st, tag); //uruchamia glowna petle dostaw
+    log_event(semid, COL_YELLOW, tag, "Stopping deliveries and exiting."); //loguje zakonczenie pracy dostawcy
+    shmdt(st); //odlacza segment pamieci dzielonej przed wyjsciem
+    return EXIT_SUCCESS; //konczy proces dostawcy poprawnie
 }

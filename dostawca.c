@@ -67,11 +67,13 @@ static int pick_supplier_ingredient(const SharedState *st, const int *my_ings, i
 }
 
 static int wait_for_warehouse_space(int sup_id, int semid, SharedState *st, int chosen) { //definiuje funkcje czekania na wolne miejsce w magazynie
-    (void)sup_id; //tymczasowo nieuzywane przy aktywnym czekaniu
-    while (!stop_flag && !wh_closed_flag && st->suppliers_active && st->warehouse_open && !can_deposit(st, chosen)) { //czeka w petli gdy magazyn jest pelny
-        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks na czas czekania
-        usleep(100000); //czeka 100ms i sprawdza ponownie
-        sem_lock(semid, SEM_MUTEX); //ponownie zajmuje muteks przed sprawdzeniem warunku
+    while (!stop_flag && !wh_closed_flag && st->suppliers_active && st->warehouse_open && !can_deposit(st, chosen)) { //czeka jesli magazyn nie ma miejsca
+        st->sup_waiting[sup_id - 1] = 1; //oznacza siebie jako oczekujacego dostawce
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed zablokowaniem na semaforze
+        if (sem_wait_interruptible(semid, SEM_SUP_BASE + (sup_id - 1)) == -1) { //zasypia bez busy waiting az zwolni sie miejsce
+            if (stop_flag || wh_closed_flag) return 0; //zwraca 0 bez blokady muteksu po sygnale zakonczenia
+        }
+        sem_lock(semid, SEM_MUTEX); //ponownie zajmuje muteks po obudzeniu
     }
     if (stop_flag || wh_closed_flag || !st->suppliers_active || !st->warehouse_open) { //sprawdza czy symulacja nadal przyjmuje dostawy
         sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed zakonczeniem petli
@@ -84,7 +86,7 @@ static void deliver_loop(int sup_id, int semid, SharedState *st, const char *tag
     int my_ings[NUM_INGREDIENTS]; //tablica indeksow skladnikow tego dostawcy
     int my_count = collect_supplier_ingredients(sup_id, my_ings); //pobiera liste skladnikow przypisanych do dostawcy
     while (!stop_flag && !wh_closed_flag) { //petla dzialajaca dopoki dostawca nie zostanie zatrzymany
-        sleep(1); //czeka sekunde miedzy dostawami
+        usleep((useconds_t)(300000 + (rand() % 600000))); //symuluje losowy czas miedzy dostawami
         if (stop_flag || wh_closed_flag) break; //przerywa natychmiast po odebraniu sygnalu stopu
         sem_lock(semid, SEM_MUTEX); //blokuje dostep do pamieci dzielonej magazynu
         int chosen = pick_supplier_ingredient(st, my_ings, my_count); //wybiera skladnik do dostarczenia

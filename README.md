@@ -1,4 +1,4 @@
-# fastfood-kitchen-simulator-OS
+# Fast Food Kitchen Simulator (SO – Temat 4)
 
 Wieloprocesowy symulator kuchni fast food w języku C (Linux, IPC System V).
 
@@ -16,19 +16,24 @@ Wieloprocesowy symulator kuchni fast food w języku C (Linux, IPC System V).
   - podłączenie do pamięci dzielonej i semaforów (prawa `0600`),
   - logika anty-zakleszczeniowa (`can_deposit`) z rezerwacją miejsca dla brakujących składników oraz priorytetowy wybór braków,
   - usypianie na semaforze bez aktywnego czekania (*busy-waiting*) i losowy czas dostawy.
+- `pracownik.c` – kompletny proces pracownika stanowiska (1..3):
+  - obsługa sygnałów (`SIGUSR1`, `SIGUSR2`, `SIGTERM`, `SIGINT`) i podłączenie IPC (`0600`),
+  - odbieranie zamówień dla swojego stanowiska z kolejki komunikatów (`msgrcv`),
+  - czekanie na składniki na semaforze (`SEM_WORK_BASE`), pobieranie składników z budzeniem dostawców (`wake_all_suppliers`),
+  - losowy czas przygotowania dania, odkładanie na wydawkę i budzenie odbiorcy (`wake_pickup`).
 
 ## Kompilacja (etap częściowy)
 
-Na obecnym etapie można skompilować ukończony moduł dostawcy:
+Na obecnym etapie można skompilować ukończone moduły:
 
 ```bash
 make dostawca
+make pracownik
 make clean
 ```
 
 ## TODO
 
-- [ ] Implementacja procesu `pracownik.c`
 - [ ] Implementacja procesu `odbiorca.c`
 - [ ] Implementacja procesu głównego `kierownik.c`
 - [ ] Pełne testy integracyjne na serwerze (sygnały, `ipcs`, brak zombie)

@@ -91,10 +91,11 @@ static void worker_loop(int station_id, int semid, int msgid, SharedState *st, c
         int cap = st->capacity_P; //kopiuje pojemnosc magazynu do logu
         sem_unlock(semid, SEM_MUTEX); //zwalnia muteks na czas gotowania
         log_event(semid, COL_GREEN, tag, "Cooking %s (warehouse=%d/%d)", DISHES[msg.dish_id].name, used, cap); //loguje rozpoczecie gotowania
-        sleep(1); //symuluje czas przygotowania dania
+        usleep((useconds_t)(400000 + (rand() % 600000))); //symuluje losowy czas przygotowania dania
         sem_lock(semid, SEM_MUTEX); //blokuje muteks przed odlozeniem gotowego dania
         st->ready_count++; //zwieksza licznik gotowych dan na wydawce
         int ready = st->ready_count; //kopiuje aktualna liczbe gotowych dan do logu
+        wake_pickup(semid, st); //budzi odbiorce czekajacego na gotowe danie
         sem_unlock(semid, SEM_MUTEX); //zwalnia muteks po odlozeniu dania
         log_event(semid, COL_GREEN, tag, "Finished order #%d: %s (ready=%d)", msg.order_id, DISHES[msg.dish_id].name, ready); //loguje zakonczenie gotowania
     }

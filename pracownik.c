@@ -46,21 +46,25 @@ static int has_ingredients(const SharedState *st, int dish_id) { //sprawdza czy 
     return 1; //zwraca 1 gdy wszystkie skladniki sa dostepne
 }
 
-static void take_ingredients(SharedState *st, int dish_id) { //pobiera potrzebne skladniki z magazynu
+static void take_ingredients(int semid, SharedState *st, int dish_id) { //pobiera potrzebne skladniki z magazynu i zwalnia miejsce
     for (int i = 0; i < NUM_INGREDIENTS; i++) { //iteruje po skladnikach przepisu
         int need = DISHES[dish_id].req[i]; //pobiera wymagana liczbe sztuk skladnika
         if (need > 0) { //sprawdza czy skladnik jest potrzebny w przepisie
             st->stock[i] -= need; //odejmuje skladnik ze stanu magazynu
+            st->used_units -= need * INGREDIENTS[i].units; //zmniejsza liczbe zajetych jednostek w magazynie
         }
     }
+    wake_all_suppliers(semid, st); //budzi dostawcow czekajacych na wolne miejsce
 }
 
-static int wait_for_ingredients(int station_id, int semid, SharedState *st, int dish_id) { //czeka na pojawienie sie skladnikow w magazynie
-    (void)station_id; //tymczasowo nieuzywane przy aktywnym czekaniu
-    while (!stop_flag && st->warehouse_open && !has_ingredients(st, dish_id)) { //czeka w petli dopoki brakuje skladnikow
-        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks na czas czekania
-        usleep(100000); //czeka 100ms i sprawdza ponownie
-        sem_lock(semid, SEM_MUTEX); //ponownie zajmuje muteks przed sprawdzeniem
+static int wait_for_ingredients(int station_id, int semid, SharedState *st, int dish_id) { //czeka na pojawienie sie skladnikow bez busy waiting
+    while (!stop_flag && st->warehouse_open && !has_ingredients(st, dish_id)) { //czeka dopoki brakuje skladnikow
+        st->work_waiting[station_id - 1] = 1; //oznacza pracownika jako oczekujacego
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed zablokowaniem na semaforze
+        if (sem_wait_interruptible(semid, SEM_WORK_BASE + (station_id - 1)) == -1) { //zasypia na semaforze stanowiska
+            if (stop_flag) return 0; //zwraca 0 bez blokowania muteksu po sygnale stopu
+        }
+        sem_lock(semid, SEM_MUTEX); //ponownie zajmuje muteks po obudzeniu
     }
     if (stop_flag || !st->warehouse_open) { //sprawdza czy magazyn nadal jest otwarty
         sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed wyjsciem
@@ -69,8 +73,53 @@ static int wait_for_ingredients(int station_id, int semid, SharedState *st, int 
     return 1; //zwraca 1 z zablokowanym muteksem gdy skladniki sa gotowe
 }
 
-int main(void) { //tymczasowa funkcja main do testowania kompilacji pracownika
-    setup_work_signals(); //testuje rejestracje sygnalow pracownika
-    printf("pracownik init ok\n"); //wypisuje tymczasowy komunikat kontrolny
-    return EXIT_SUCCESS; //konczy tymczasowy program testowy
+static void worker_loop(int station_id, int semid, int msgid, SharedState *st, const char *tag) { //glowna petla odbierania zamowien i gotowania
+    OrderMsg msg; //struktura na odebrane zamowienie z kolejki
+    while (!stop_flag) { //petla dzialajaca dopoki nie przyjdzie sygnal zakonczenia
+        ssize_t r = msgrcv(msgid, &msg, sizeof(OrderMsg) - sizeof(long), station_id, 0); //odbiera zamowienie przeznaczone dla tego stanowiska
+        if (r == -1) { //sprawdza czy msgrcv zakonczylo sie bledem
+            if (errno == EINTR) continue; //ponawia lub sprawdza stop_flag po przerwaniu sygnalem
+            if (errno == EIDRM || errno == EINVAL) break; //konczy petle gdy kolejka zostala usunieta
+            handle_error("pracownik msgrcv", 1); //zglasza nieoczekiwany blad kolejki
+        }
+        if (msg.dish_id < 0 || msg.dish_id >= NUM_DISHES) break; //traktuje niepoprawny indeks jako sygnal konca
+        log_event(semid, COL_GREEN, tag, "Received order #%d: %s", msg.order_id, DISHES[msg.dish_id].name); //loguje przyjecie zamowienia
+        sem_lock(semid, SEM_MUTEX); //blokuje dostep do pamieci dzielonej magazynu
+        if (!wait_for_ingredients(station_id, semid, st, msg.dish_id)) break; //czeka na skladniki lub konczy prace
+        take_ingredients(semid, st, msg.dish_id); //pobiera skladniki i budzi dostawcow
+        int used = st->used_units; //kopiuje zajete miejsce do logu
+        int cap = st->capacity_P; //kopiuje pojemnosc magazynu do logu
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks na czas gotowania
+        log_event(semid, COL_GREEN, tag, "Cooking %s (warehouse=%d/%d)", DISHES[msg.dish_id].name, used, cap); //loguje rozpoczecie gotowania
+        sleep(1); //symuluje czas przygotowania dania
+        sem_lock(semid, SEM_MUTEX); //blokuje muteks przed odlozeniem gotowego dania
+        st->ready_count++; //zwieksza licznik gotowych dan na wydawce
+        int ready = st->ready_count; //kopiuje aktualna liczbe gotowych dan do logu
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks po odlozeniu dania
+        log_event(semid, COL_GREEN, tag, "Finished order #%d: %s (ready=%d)", msg.order_id, DISHES[msg.dish_id].name, ready); //loguje zakonczenie gotowania
+    }
+}
+
+int main(int argc, char *argv[]) { //funkcja glowna procesu pracownika
+    if (argc != 2) { //sprawdza czy przekazano numer stanowiska
+        fprintf(stderr, "Usage: %s <station_id 1..3>\n", argv[0]); //wypisuje instrukcje uruchomienia
+        return EXIT_FAILURE; //konczy z kodem bledu argumentow
+    }
+    int station_id = atoi(argv[1]); //konwertuje numer stanowiska na liczbe calkowita
+    if (station_id < 1 || station_id > NUM_STATIONS) { //waliduje poprawnosc numeru stanowiska
+        fprintf(stderr, "Invalid station_id: %d\n", station_id); //wypisuje komunikat o blednym numerze
+        return EXIT_FAILURE; //konczy program z bledem
+    }
+    setup_work_signals(); //rejestruje obsluge sygnalow dla pracownika
+    int semid = -1; //zmienna na identyfikator semaforow
+    int msgid = -1; //zmienna na identyfikator kolejki komunikatow
+    SharedState *st = attach_work_ipc(&semid, &msgid); //podlacza zasoby ipc
+    srand((unsigned int)(time(NULL) ^ (getpid() << 8))); //inicjalizuje generator liczb losowych
+    char tag[32]; //bufor na etykiete stanowiska do logow
+    snprintf(tag, sizeof(tag), "PRACOWNIK %d", station_id); //tworzy napis identyfikujacy pracownika
+    log_event(semid, COL_GREEN, tag, "Station started."); //loguje uruchomienie stanowiska
+    worker_loop(station_id, semid, msgid, st, tag); //uruchamia glowna petle pracownika
+    log_event(semid, COL_YELLOW, tag, "Station stopping and exiting."); //loguje zakonczenie pracy stanowiska
+    shmdt(st); //odlacza segment pamieci dzielonej przed wyjsciem
+    return EXIT_SUCCESS; //konczy proces pracownika poprawnie
 }

@@ -58,7 +58,7 @@ static void take_ingredients(int semid, SharedState *st, int dish_id) { //pobier
 }
 
 static int wait_for_ingredients(int station_id, int semid, SharedState *st, int dish_id) { //czeka na pojawienie sie skladnikow bez busy waiting
-    while (!stop_flag && st->warehouse_open && !has_ingredients(st, dish_id)) { //czeka dopoki brakuje skladnikow
+    while (!stop_flag && st->kitchen_open && st->warehouse_open && !has_ingredients(st, dish_id)) { //czeka dopoki brakuje skladnikow
         st->work_waiting[station_id - 1] = 1; //oznacza pracownika jako oczekujacego
         sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed zablokowaniem na semaforze
         if (sem_wait_interruptible(semid, SEM_WORK_BASE + (station_id - 1)) == -1) { //zasypia na semaforze stanowiska
@@ -66,15 +66,33 @@ static int wait_for_ingredients(int station_id, int semid, SharedState *st, int 
         }
         sem_lock(semid, SEM_MUTEX); //ponownie zajmuje muteks po obudzeniu
     }
-    if (stop_flag || !st->warehouse_open) { //sprawdza czy magazyn nadal jest otwarty
+    if (stop_flag || !st->kitchen_open || !st->warehouse_open) { //sprawdza czy kuchnia i magazyn nadal dzialaja
         sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed wyjsciem
         return 0; //sygnalizuje przerwanie pracy
     }
     return 1; //zwraca 1 z zablokowanym muteksem gdy skladniki sa gotowe
 }
 
+static int wait_for_container_space(int station_id, int semid, SharedState *st) { //czeka na wolne miejsce w pojemniku wydawczym
+    int idx = station_id - 1; //indeks stanowiska w tablicach stanu
+    while (!stop_flag && st->kitchen_open && st->container_count[idx] >= st->container_cap[idx]) { //czeka gdy pojemnik jest pelny
+        st->work_waiting[idx] = 1; //oznacza pracownika jako oczekujacego na miejsce w pojemniku
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed zablokowaniem na semaforze
+        if (sem_wait_interruptible(semid, SEM_WORK_BASE + idx) == -1) { //zasypia na semaforze stanowiska
+            if (stop_flag) return 0; //zwraca 0 bez blokowania muteksu po sygnale stopu
+        }
+        sem_lock(semid, SEM_MUTEX); //ponownie zajmuje muteks po obudzeniu
+    }
+    if (stop_flag || !st->kitchen_open) { //sprawdza czy kuchnia nadal jest otwarta
+        sem_unlock(semid, SEM_MUTEX); //zwalnia muteks przed wyjsciem
+        return 0; //sygnalizuje przerwanie pracy
+    }
+    return 1; //zwraca 1 z zablokowanym muteksem gdy jest miejsce w pojemniku
+}
+
 static void worker_loop(int station_id, int semid, int msgid, SharedState *st, const char *tag) { //glowna petla odbierania zamowien i gotowania
     OrderMsg msg; //struktura na odebrane zamowienie z kolejki
+    int idx = station_id - 1; //indeks stanowiska w tablicach stanu
     while (!stop_flag) { //petla dzialajaca dopoki nie przyjdzie sygnal zakonczenia
         ssize_t r = msgrcv(msgid, &msg, sizeof(OrderMsg) - sizeof(long), station_id, 0); //odbiera zamowienie przeznaczone dla tego stanowiska
         if (r == -1) { //sprawdza czy msgrcv zakonczylo sie bledem
@@ -83,7 +101,7 @@ static void worker_loop(int station_id, int semid, int msgid, SharedState *st, c
             handle_error("pracownik msgrcv", 1); //zglasza nieoczekiwany blad kolejki
         }
         if (msg.dish_id < 0 || msg.dish_id >= NUM_DISHES) break; //traktuje niepoprawny indeks jako sygnal konca
-        log_event(semid, COL_GREEN, tag, "Received order #%d: %s", msg.order_id, DISHES[msg.dish_id].name); //loguje przyjecie zamowienia
+        log_event(semid, COL_GREEN, tag, "Received order: %s", DISHES[msg.dish_id].name); //loguje przyjecie zamowienia
         sem_lock(semid, SEM_MUTEX); //blokuje dostep do pamieci dzielonej magazynu
         if (!wait_for_ingredients(station_id, semid, st, msg.dish_id)) break; //czeka na skladniki lub konczy prace
         take_ingredients(semid, st, msg.dish_id); //pobiera skladniki i budzi dostawcow
@@ -93,11 +111,14 @@ static void worker_loop(int station_id, int semid, int msgid, SharedState *st, c
         log_event(semid, COL_GREEN, tag, "Cooking %s (warehouse=%d/%d)", DISHES[msg.dish_id].name, used, cap); //loguje rozpoczecie gotowania
         usleep((useconds_t)(400000 + (rand() % 600000))); //symuluje losowy czas przygotowania dania
         sem_lock(semid, SEM_MUTEX); //blokuje muteks przed odlozeniem gotowego dania
-        st->ready_count++; //zwieksza licznik gotowych dan na wydawce
-        int ready = st->ready_count; //kopiuje aktualna liczbe gotowych dan do logu
+        if (!wait_for_container_space(station_id, semid, st)) break; //czeka na wolne miejsce w pojemniku wydawczym
+        st->container_count[idx]++; //odklada gotowe danie do pojemnika stanowiska
+        st->dishes_made[idx]++; //zwieksza licznik wyprodukowanych dan na stanowisku
+        int c_cnt = st->container_count[idx]; //kopiuje stan pojemnika do logu
+        int c_cap = st->container_cap[idx]; //kopiuje pojemnosc pojemnika do logu
         wake_pickup(semid, st); //budzi odbiorce czekajacego na gotowe danie
         sem_unlock(semid, SEM_MUTEX); //zwalnia muteks po odlozeniu dania
-        log_event(semid, COL_GREEN, tag, "Finished order #%d: %s (ready=%d)", msg.order_id, DISHES[msg.dish_id].name, ready); //loguje zakonczenie gotowania
+        log_event(semid, COL_GREEN, tag, "Finished %s (container=%d/%d)", DISHES[msg.dish_id].name, c_cnt, c_cap); //loguje zakonczenie gotowania
     }
 }
 
